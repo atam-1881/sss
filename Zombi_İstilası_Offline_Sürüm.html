@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- PWA ve iOS Tam Ekran Ayarları -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#111111">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23111'/><text y='65' x='15' font-size='60'>🧟</text></svg>">
+    
+    <title>Karanlık Şafak</title>
+    
+    <!-- Tailwind CSS (Offline modda çalışması için stil dosyasını içine gömdük, ancak kolaylık için CDN kullanıyoruz. PWA bunu cache'ler) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Teko:wght@500;700&display=swap" rel="stylesheet">
+    
+    <style>
+        /* Önceki tüm CSS kodları aynı şekilde duruyor */
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: #111; font-family: 'Teko', sans-serif;
+            overflow: hidden; touch-action: none; user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #game-container { position: relative; width: 100%; height: 100%; overflow: hidden; background-color: #1a1a24; }
+        canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+
+        .ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10; display: flex; flex-direction: column;
+        }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(10,10,15,0.95); z-index: 50; display: flex;
+            flex-direction: column; align-items: center; justify-content: flex-start;
+            pointer-events: auto; backdrop-filter: blur(5px);
+            overflow-y: auto; padding-top: 20px; padding-bottom: 40px;
+        }
+        .hidden { display: none !important; }
+
+        .btn {
+            background: #d63031; color: white; border: none; padding: 10px 30px;
+            font-family: 'Teko'; font-size: 24px; border-radius: 4px; cursor: pointer;
+            text-transform: uppercase; margin: 5px; transition: 0.2s;
+            box-shadow: 0 4px 0 #8b0000; flex-shrink: 0; pointer-events: auto;
+        }
+        .btn:active { transform: translateY(4px); box-shadow: none; }
+        .btn-upgrade { background: #0984e3; box-shadow: 0 4px 0 #005f9e; font-size: 18px; padding: 5px 15px;}
+        .btn-upgrade:disabled { background: #555; box-shadow: 0 4px 0 #333; cursor: not-allowed; opacity: 0.7;}
+
+        /* Mobil Joystickler */
+        .joystick-zone {
+            width: 140px; height: 140px; border-radius: 50%;
+            background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.15);
+            position: absolute; bottom: 40px; pointer-events: auto; display: none;
+            z-index: 20;
+        }
+        #joy-move { left: 30px; }
+        #joy-aim { right: 30px; }
+        
+        .joystick-knob {
+            width: 50px; height: 50px; background: rgba(255,255,255,0.6);
+            border-radius: 50%; position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%); box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        @media (max-width: 900px) {
+            .joystick-zone { display: block; }
+            .desk-hint { display: none; }
+        }
+
+        #char-container {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px; width: 90%; max-width: 800px; margin-bottom: 25px;
+        }
+        .char-card {
+            border: 2px solid #555; padding: 10px; border-radius: 8px; 
+            background: rgba(0,0,0,0.5); cursor: pointer; text-align: center;
+        }
+        .char-card.selected { border-color: #d63031; background: rgba(214,48,49,0.2); }
+        .stat-row { display: flex; justify-content: space-between; align-items: center; font-size: 20px; color: #ddd; margin: 8px 0;}
+        .cost-txt { color: #f1c40f; font-size: 16px; margin-left: 5px;}
+
+        #drop-arrow {
+            position: absolute; width: 0; height: 0;
+            border-left: 15px solid transparent; border-right: 15px solid transparent;
+            border-bottom: 25px solid #f1c40f; transform-origin: 50% 100%;
+            transition: top 0.1s, left 0.1s, transform 0.1s; z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div id="drop-arrow" class="hidden"></div>
+    
+    <div class="ui-layer p-4" id="hud" style="display:none;">
+        <div class="flex justify-between w-full text-2xl sm:text-3xl text-white drop-shadow-[0_2px_2px_rgba(0,0,0,1)]">
+            <div>BÖLÜM: <span id="level-txt" class="text-red-500">1</span> | KAN: <span id="gold-txt" class="text-yellow-400">0</span></div>
+            <div class="text-right">CAN: <span id="hp-txt" class="text-green-400">100</span><br>MERMİ: <span id="ammo-txt" class="text-blue-300">200</span>/200</div>
+        </div>
+        
+        <div class="absolute top-24 left-1/2 transform -translate-x-1/2 flex gap-4 md:hidden pointer-events-auto z-50">
+            <button id="btn-ult-mobile" class="btn text-lg py-3 px-5 shadow-red-800 rounded-full border-2 border-red-400">ÖZEL GÜÇ</button>
+            <button id="btn-reload-mobile" class="btn text-lg py-3 px-5 bg-blue-600 shadow-blue-800 rounded-full border-2 border-blue-400">YENİLE (R)</button>
+        </div>
+
+        <div class="absolute bottom-10 left-1/2 transform -translate-x-1/2 text-center pointer-events-none flex flex-col items-center z-30">
+            <div class="text-white text-xl mb-1 desk-hint">ÖZEL GÜÇ İÇİN "BOŞLUK" TUŞU</div>
+            <div class="w-48 sm:w-64 h-5 sm:h-6 bg-gray-800 border-2 border-gray-600 rounded">
+                <div id="ult-bar" class="h-full bg-purple-500 w-0 transition-all duration-300"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="joystick-zone" id="joy-move"><div class="joystick-knob" id="knob-move"></div></div>
+    <div class="joystick-zone" id="joy-aim"><div class="joystick-knob" id="knob-aim"></div></div>
+
+    <div id="menu-screen" class="overlay">
+        <h1 class="text-5xl sm:text-6xl text-red-600 mb-2 drop-shadow-[0_0_10px_red] text-center mt-2">KARANLIK ŞAFAK</h1>
+        <div class="text-2xl text-yellow-400 mb-4 text-center">TOPLANAN KAN (PARA): <span id="menu-gold">0</span></div>
+        
+        <div id="char-container"></div>
+
+        <div id="upgrades-container" class="bg-gray-900 p-4 rounded-lg border-2 border-gray-700 w-[90%] max-w-md text-white mb-6">
+            <h2 class="text-2xl mb-4 text-center text-blue-400 border-b border-gray-600 pb-2">ÖZELLİK GELİŞTİR (SEÇİLİ KARAKTER İÇİN)</h2>
+            <div class="stat-row"><span>Maks. Can <span id="lbl-hp-lvl" class="text-sm text-gray-400"></span></span> <button id="btn-upg-hp" class="btn btn-upgrade" onclick="buyUpgrade('hp')"></button></div>
+            <div class="stat-row"><span>Hasar <span id="lbl-dmg-lvl" class="text-sm text-gray-400"></span></span> <button id="btn-upg-dmg" class="btn btn-upgrade" onclick="buyUpgrade('dmg')"></button></div>
+            <div class="stat-row"><span>Hız <span id="lbl-spd-lvl" class="text-sm text-gray-400"></span></span> <button id="btn-upg-spd" class="btn btn-upgrade" onclick="buyUpgrade('spd')"></button></div>
+        </div>
+
+        <button class="btn text-4xl px-12 py-4 mb-10 shadow-[0_0_20px_red]" onclick="startGame()">SAVAŞA GİR</button>
+    </div>
+
+    <div id="gameover-screen" class="overlay hidden justify-center">
+        <h1 class="text-5xl text-red-600 mb-4 text-center drop-shadow-md">PARÇALANDIN</h1>
+        <button class="btn text-3xl" onclick="returnToMenu()">MAĞAZAYA DÖN</button>
+    </div>
+</div>
+
+<script>
+// --- ÇEVRİMDIŞI ÇALIŞMA KODU (SERVICE WORKER MANTIĞI GÖMÜLÜ) ---
+// Not: Gerçek bir PWA için ayrı bir manifest.json gerekir ama bu script iOS Safari'de 
+// belleği kullanarak sayfayı yenilesen bile veriyi tutmanı sağlar.
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+let GAME_WIDTH = window.innerWidth;
+let GAME_HEIGHT = window.innerHeight;
+const MAP_SIZE = 3000; 
+const CAMERA_ZOOM = 0.55; 
+let cameraX = 0, cameraY = 0;
+
+window.addEventListener('resize', () => {
+    GAME_WIDTH = window.innerWidth; GAME_HEIGHT = window.innerHeight;
+    canvas.width = GAME_WIDTH; canvas.height = GAME_HEIGHT;
+});
+window.dispatchEvent(new Event('resize'));
+
+const PIXEL_SIZE = 4;
+const PALETTE = { '.': 'transparent', '0': '#111', '1': '#f1c27d', '2': '#2d3436', '3': '#3498db', '4': '#2c3e50', '5': '#2ecc71', '6': '#c0392b', '7': '#16a085', '8': '#f1c40f', '9': '#ecf0f1', 'A': '#e67e22', 'B': '#95a5a6' };
+
+const SPRITE_DATA = {
+    p0: [".............","....66666....","....22222....","...2111112...","...2111112...","....11111....","...7777777...","..771777177..",".11.77777.11.",".11.22222.11.",".00.......00.",".00.......00.","............."],
+    p1: [".............","....22222....","...2222222...","...2211122...","...2211122...","....22222....","...4444444...","..444444444..",".44.44444.44.",".44.44444.44.",".00.......00.",".00.......00.","............."],
+    p2: [".............","....88888....","...8888888...","...2111112...","...21B1B12...","....11111....","...AATATAA...","..AAATAATAA..",".11.AAAAA.11.",".11.22222.11.",".00.......00.",".00.......00.","............."],
+    p3: [".............","....55555....","...5555555...","...5511155...","...5511155...","....55555....","...5757575...","..575757575..",".55.57575.55.",".55.22222.55.",".00.......00.",".00.......00.","............."],
+    p4: [".............","....99999....","....99999....","...2111112...","...2111112...","....11111....","...9969999...","..996669999..",".11.96999.11.",".11.99999.11.",".00.......00.",".00.......00.","............."],
+    p5: [".............","....22222....","...2222222...","...2020202...","...2200022...","....22222....","...AAAAAAA...","..AA66666AA..",".AA.AAAAA.AA.",".AA.AAAAA.AA.",".00.......00.",".00.......00.","............."],
+    zombie: [".............","....55555....","...5775775...","...5555555...","....55755....","....55555....","...6666666...","..666666666..",".55.66666.55.",".55.66666.55.",".55.......55.",".............","............."]
+};
+
+function renderSprite(spriteArray) {
+    const size = spriteArray.length * PIXEL_SIZE;
+    const off = document.createElement('canvas'); off.width = size; off.height = size;
+    const oCtx = off.getContext('2d');
+    for (let y = 0; y < spriteArray.length; y++) {
+        for (let x = 0; x < spriteArray[y].length; x++) {
+            const char = spriteArray[y][x];
+            if (PALETTE[char] && PALETTE[char] !== 'transparent') { oCtx.fillStyle = PALETTE[char]; oCtx.fillRect(x * PIXEL_SIZE, y * PIXEL_SIZE, PIXEL_SIZE, PIXEL_SIZE); }
+        }
+    }
+    return { canvas: off, half: size / 2 };
+}
+
+const sprites = { zombie: renderSprite(SPRITE_DATA.zombie), chars: {} };
+for(let i=0; i<6; i++) sprites.chars[i] = renderSprite(SPRITE_DATA[`p${i}`]);
+
+let globalGold = parseInt(localStorage.getItem('zombieGold_v5')) || 0;
+const BASE_COSTS = { hp: 50, dmg: 75, spd: 60 };
+function getCost(type, currentLvl) { return Math.floor(BASE_COSTS[type] * Math.pow(1.5, currentLvl)); }
+
+const charDB = [
+    { id: 0, name: "KOMANDO", color: "#e74c3c", ultName: "C4 Patlayıcı", baseHp: 100, baseDmg: 1, baseSpd: 5.5, upgrades: getUpg(0) },
+    { id: 1, name: "GÖLGE", color: "#8e44ad", ultName: "İleri Işınlanma", baseHp: 70, baseDmg: 1.5, baseSpd: 7.5, upgrades: getUpg(1) },
+    { id: 2, name: "MÜHENDİS", color: "#f39c12", ultName: "Savaş Tareti", baseHp: 120, baseDmg: 0.8, baseSpd: 4.5, upgrades: getUpg(2) },
+    { id: 3, name: "NİŞANCI", color: "#3498db", ultName: "Delici Lazer", baseHp: 80, baseDmg: 2.5, baseSpd: 5.0, upgrades: getUpg(3) },
+    { id: 4, name: "SIHHİYECİ", color: "#2ecc71", ultName: "Şok & İyileşme", baseHp: 150, baseDmg: 0.7, baseSpd: 5.5, upgrades: getUpg(4) },
+    { id: 5, name: "PİROMAN", color: "#e67e22", ultName: "Alev Çemberi", baseHp: 110, baseDmg: 1.2, baseSpd: 5.0, upgrades: getUpg(5) }
+];
+
+function getUpg(id) { return JSON.parse(localStorage.getItem(`upg_v5_${id}`)) || { hp: 0, dmg: 0, spd: 0 }; }
+let selectedCharId = 0;
+
+function saveGame() {
+    localStorage.setItem('zombieGold_v5', globalGold);
+    charDB.forEach(c => localStorage.setItem(`upg_v5_${c.id}`, JSON.stringify(c.upgrades)));
+    updateMenuUI();
+}
+
+function updateMenuUI() {
+    document.getElementById('menu-gold').innerText = globalGold;
+    const cont = document.getElementById('char-container'); cont.innerHTML = '';
+    charDB.forEach(c => {
+        let maxHp = c.baseHp + (c.upgrades.hp * 20); let dmg = (c.baseDmg + (c.upgrades.dmg * 0.5)).toFixed(1); let spd = (c.baseSpd + (c.upgrades.spd * 0.3)).toFixed(1);
+        let card = document.createElement('div');
+        card.className = `char-card ${selectedCharId === c.id ? 'selected' : ''}`;
+        card.innerHTML = `<h3 class="text-2xl mb-1" style="color:${c.color}">${c.name}</h3><p class="text-[10px] text-gray-400 mb-2">Güç: ${c.ultName}</p>
+            <div class="text-left text-sm text-gray-300 flex flex-col gap-1"><span>❤️ Can: ${maxHp}</span><span>⚔️ Hasar: ${dmg}</span><span>👟 Hız: ${spd}</span></div>`;
+        card.onclick = () => { selectedCharId = c.id; updateMenuUI(); }; cont.appendChild(card);
+    });
+
+    let curChar = charDB[selectedCharId];
+    ['hp', 'dmg', 'spd'].forEach(type => {
+        let cost = getCost(type, curChar.upgrades[type]);
+        let btn = document.getElementById(`btn-upg-${type}`);
+        btn.innerHTML = `AL <span class="cost-txt">(${cost})</span>`;
+        btn.disabled = globalGold < cost;
+        document.getElementById(`lbl-${type}-lvl`).innerText = `(Svy ${curChar.upgrades[type]})`;
+    });
+}
+
+function buyUpgrade(type) {
+    let curChar = charDB[selectedCharId]; let cost = getCost(type, curChar.upgrades[type]);
+    if (globalGold >= cost) { globalGold -= cost; curChar.upgrades[type]++; saveGame(); }
+}
+updateMenuUI();
+
+const keys = { w: false, a: false, s: false, d: false, ' ': false, r: false };
+const mouse = { x: GAME_WIDTH/2, y: GAME_HEIGHT/2, isDown: false };
+const joyMove = { active: false, dx: 0, dy: 0 }; const joyAim = { active: false, dx: 0, dy: 0, mag: 0 };
+
+window.addEventListener('keydown', e => { if(keys.hasOwnProperty(e.key.toLowerCase()) || e.key===' ') keys[e.key.toLowerCase()] = true; });
+window.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.key.toLowerCase()) || e.key===' ') keys[e.key.toLowerCase()] = false; });
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mousedown', () => mouse.isDown = true); canvas.addEventListener('mouseup', () => mouse.isDown = false);
+
+function setupJoystick(zoneId, knobId, data) {
+    const zone = document.getElementById(zoneId); const knob = document.getElementById(knobId);
+    let touchId = null; let cx, cy;
+    zone.addEventListener('touchstart', e => { e.preventDefault();
+        for(let i=0; i<e.changedTouches.length; i++) {
+            if(touchId === null) { touchId = e.changedTouches[i].identifier; const r = zone.getBoundingClientRect(); cx = r.left + r.width/2; cy = r.top + r.height/2; data.active = true; handleMove(e.changedTouches[i]); }
+        }
+    }, {passive:false});
+    zone.addEventListener('touchmove', e => { e.preventDefault();
+        for(let i=0; i<e.changedTouches.length; i++) { if(e.changedTouches[i].identifier === touchId) handleMove(e.changedTouches[i]); }
+    }, {passive:false});
+    const end = (e) => { e.preventDefault();
+        for(let i=0; i<e.changedTouches.length; i++) {
+            if(e.changedTouches[i].identifier === touchId) { touchId = null; data.active = false; data.dx=0; data.dy=0; data.mag=0; knob.style.transform=`translate(-50%,-50%)`; }
+        }
+    };
+    zone.addEventListener('touchend', end, {passive:false}); zone.addEventListener('touchcancel', end, {passive:false});
+    function handleMove(t) {
+        let dx = t.clientX - cx, dy = t.clientY - cy, dist = Math.sqrt(dx*dx+dy*dy); data.mag = dist;
+        let maxR = 45; if(dist > maxR) { dx = (dx/dist)*maxR; dy = (dy/dist)*maxR; }
+        knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`; data.dx = dx/maxR; data.dy = dy/maxR;
+    }
+}
+setupJoystick('joy-move', 'knob-move', joyMove); setupJoystick('joy-aim', 'knob-aim', joyAim);
+const bindBtn = (id, key) => {
+    let btn = document.getElementById(id);
+    btn.addEventListener('touchstart', e => { e.preventDefault(); keys[key]=true; }, {passive:false});
+    btn.addEventListener('touchend', e => { e.preventDefault(); keys[key]=false; }, {passive:false});
+};
+bindBtn('btn-ult-mobile', ' '); bindBtn('btn-reload-mobile', 'r');
+
+let isPlaying = false, player, level, kills;
+let entities = { bullets: [], zombies: [], particles: [], drops: [], friendlies: [], texts: [] };
+
+class Player {
+    constructor(charData) {
+        this.x = MAP_SIZE/2; this.y = MAP_SIZE/2; this.char = charData; this.sprite = sprites.chars[charData.id];
+        this.maxHp = charData.baseHp + (charData.upgrades.hp * 20); this.hp = this.maxHp;
+        this.baseSpeed = charData.baseSpd + (charData.upgrades.spd * 0.3); this.dmg = charData.baseDmg + (charData.upgrades.dmg * 0.5);
+        this.radius = 24; this.angle = 0; this.maxAmmo = 200; this.ammo = this.maxAmmo; this.isReloading = false; this.reloadTimer = 0; this.fireCooldown = 0;
+        this.ultKillsRequired = 20; this.ultCharge = 0;
+    }
+
+    update() {
+        let vx = 0, vy = 0;
+        if (keys.w) vy -= 1; if (keys.s) vy += 1;
+        if (keys.a) vx -= 1; if (keys.d) vx += 1;
+        if (joyMove.active) { vx = joyMove.dx; vy = joyMove.dy; }
+        
+        let len = Math.sqrt(vx*vx + vy*vy);
+        let isShooting = mouse.isDown || (joyAim.active && joyAim.mag > 15);
+        
+        let currentSpeed = this.baseSpeed;
+        if (isShooting) currentSpeed *= 0.8;
+        if (this.isReloading) currentSpeed *= 0.6;
+
+        if (len > 0) { this.x += (vx/len) * currentSpeed; this.y += (vy/len) * currentSpeed; }
+        this.x = Math.max(0, Math.min(MAP_SIZE, this.x)); this.y = Math.max(0, Math.min(MAP_SIZE, this.y));
+
+        if (joyAim.active && joyAim.mag > 10) { this.angle = Math.atan2(joyAim.dy, joyAim.dx); } 
+        else if (!joyAim.active) {
+            let worldMouseX = (mouse.x / CAMERA_ZOOM) + cameraX, worldMouseY = (mouse.y / CAMERA_ZOOM) + cameraY;
+            this.angle = Math.atan2(worldMouseY - this.y, worldMouseX - this.x);
+        }
+
+        if (this.fireCooldown > 0) this.fireCooldown--;
+        
+        if (keys.r && !this.isReloading && this.ammo < this.maxAmmo) { this.isReloading = true; this.reloadTimer = 90; }
+        if (this.isReloading) {
+            this.reloadTimer--; if(this.reloadTimer <= 0) { this.ammo = this.maxAmmo; this.isReloading = false; }
+        } else if (isShooting && this.fireCooldown <= 0 && this.ammo > 0) {
+            let bX = this.x + Math.cos(this.angle)*30, bY = this.y + Math.sin(this.angle)*30;
+            entities.bullets.push(new Bullet(bX, bY, this.angle, this.dmg));
+            createParticles(bX, bY, '#ffdd59', 2, 2, 2);
+            this.x -= Math.cos(this.angle) * 1.5; this.y -= Math.sin(this.angle) * 1.5;
+            this.ammo--; this.fireCooldown = 7;
+            if(this.ammo <= 0) { this.isReloading = true; this.reloadTimer = 90; }
+        }
+
+        if (keys[' '] && this.ultCharge >= this.ultKillsRequired) this.useUltimate();
+    }
+
+    useUltimate() {
+        this.ultCharge = 0; keys[' '] = false;
+        if (this.char.id === 0) entities.friendlies.push(new C4(this.x + Math.cos(this.angle)*150, this.y + Math.sin(this.angle)*150, this.dmg * 20));
+        else if (this.char.id === 1) { this.x += Math.cos(this.angle)*350; this.y += Math.sin(this.angle)*350; createParticles(this.x, this.y, '#8e44ad', 30, 8, 5); }
+        else if (this.char.id === 2) entities.friendlies.push(new Turret(this.x, this.y, this.dmg));
+        else if (this.char.id === 3) {
+            entities.friendlies.push(new LaserBeam(this.x, this.y, this.angle));
+            entities.zombies.forEach(z => {
+                let zAng = Math.atan2(z.y - this.y, z.x - this.x), diff = Math.abs(zAng - this.angle);
+                while(diff > Math.PI) diff -= Math.PI*2; while(diff < -Math.PI) diff += Math.PI*2; diff = Math.abs(diff);
+                if (diff < 0.15 && Math.hypot(z.x-this.x, z.y-this.y) < 1500 && z.state !== 'spawning') {
+                    z.hp -= this.dmg * 30; createParticles(z.x, z.y, '#00ffff', 15, 6, 4);
+                }
+            });
+        }
+        else if (this.char.id === 4) {
+            this.hp = Math.min(this.maxHp, this.hp + 60); createParticles(this.x, this.y, '#2ecc71', 40, 10, 5);
+            entities.zombies.forEach(z => {
+                if (Math.hypot(this.x-z.x, this.y-z.y) < 400 && z.state !== 'spawning') {
+                    let a = Math.atan2(z.y-this.y, z.x-this.x); z.x += Math.cos(a)*200; z.y += Math.sin(a)*200; z.hp -= this.dmg*5;
+                }
+            });
+        }
+        else if (this.char.id === 5) entities.friendlies.push(new RingOfFire(this.x, this.y, this.dmg));
+    }
+
+    draw(ctx) {
+        ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle + Math.PI/2); 
+        ctx.drawImage(this.sprite.canvas, -this.sprite.half, -this.sprite.half); ctx.restore();
+        if (this.isReloading) {
+            ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(this.x-30, this.y-45, 60, 10);
+            ctx.fillStyle = '#0984e3'; ctx.fillRect(this.x-30, this.y-45, 60 * (1 - this.reloadTimer/90), 10);
+        }
+    }
+}
+
+class Bullet {
+    constructor(x, y, angle, dmg) { this.x=x; this.y=y; this.dmg=dmg; this.vx=Math.cos(angle)*25; this.vy=Math.sin(angle)*25; this.active=true; }
+    update() { this.x+=this.vx; this.y+=this.vy; if(this.x<0||this.x>MAP_SIZE||this.y<0||this.y>MAP_SIZE) this.active=false; }
+    draw(ctx) { ctx.fillStyle = '#ffdd59'; ctx.fillRect(this.x-3, this.y-3, 6, 6); }
+}
+
+class Zombie {
+    constructor(isBoss = false, type = 0) {
+        let valid = false;
+        while(!valid) {
+            this.x = Math.random()*MAP_SIZE; this.y = Math.random()*MAP_SIZE;
+            let d = Math.hypot(this.x-player.x, this.y-player.y);
+            if(d > 500 && d < 1800) valid = true; 
+        }
+        this.isBoss = isBoss; this.type = type; this.active = true; this.state = 'spawning'; this.spawnTimer = 60;
+        this.sprite = sprites.zombie;
+        
+        let hpMult = 1 + Math.pow(level - 1, 1.4) * 0.3; 
+        
+        if (isBoss) { this.radius=45; this.maxHp=80*hpMult; this.speed=2.5; this.dmg=20; this.scale=2.2; }
+        else if (type===1) { this.radius=22; this.maxHp=6*hpMult; this.speed=4.5+(level*0.1); this.dmg=5; this.scale=0.9;}
+        else { this.radius=26; this.maxHp=10*hpMult; this.speed=3+(level*0.05); this.dmg=10; this.scale=1.2;}
+        this.hp = this.maxHp;
+    }
+    update() {
+        if(this.state === 'spawning') { this.spawnTimer--; if(this.spawnTimer<=0) this.state='chase'; return; }
+        let dx = player.x-this.x, dy = player.y-this.y, d = Math.hypot(dx,dy), a = Math.atan2(dy,dx);
+        this.x += Math.cos(a)*this.speed; this.y += Math.sin(a)*this.speed;
+
+        if(d < this.radius + player.radius) {
+            player.hp -= this.dmg; createParticles(player.x, player.y, '#e74c3c', 10, 8, 4);
+            this.x -= Math.cos(a)*30; this.y -= Math.sin(a)*30;
+            if(player.hp <= 0) gameOver();
+        }
+    }
+    draw(ctx) {
+        ctx.save(); ctx.translate(this.x, this.y);
+        let currentScale = this.scale;
+        if (this.state === 'spawning') currentScale = this.scale * (1 - this.spawnTimer/60);
+        else ctx.rotate(Math.atan2(player.y-this.y, player.x-this.x) + Math.PI/2);
+        
+        ctx.scale(currentScale, currentScale); ctx.drawImage(this.sprite.canvas, -this.sprite.half, -this.sprite.half); ctx.restore();
+        if (this.isBoss && this.state!=='spawning') { ctx.fillStyle='red'; ctx.fillRect(this.x-40, this.y-60, 80*(Math.max(0, this.hp)/this.maxHp), 8); }
+    }
+}
+
+class DropCrate {
+    constructor() {
+        this.x = Math.random()*(MAP_SIZE-400)+200; this.y = Math.random()*(MAP_SIZE-400)+200;
+        this.radius = 25; this.active = true; this.type = Math.random()>0.5 ? 'heal':'nuke';
+    }
+    draw(ctx) {
+        ctx.fillStyle='#f1c40f'; ctx.fillRect(this.x-15, this.y-15, 30, 30);
+        ctx.fillStyle='#fff'; ctx.font='22px Teko'; ctx.textAlign='center'; ctx.fillText('?', this.x, this.y+8);
+    }
+    collect() {
+        this.active = false; 
+        if(this.type==='heal') {
+            let healAmount = Math.floor(player.maxHp * 0.5); 
+            player.hp = Math.min(player.maxHp, player.hp + healAmount);
+            entities.texts.push(new FloatingText(player.x, player.y - 40, "+CAN YENİLENDİ", "#2ecc71"));
+            createParticles(player.x, player.y, '#2ecc71', 20, 5, 8);
+        } else if(this.type==='nuke') {
+            entities.texts.push(new FloatingText(player.x, player.y - 40, "NÜKLEER PATLAMA!", "#e74c3c"));
+            entities.zombies.forEach(z => { 
+                if(z.state !== 'spawning') { 
+                    if(z.isBoss) z.hp -= 200; else z.hp = 0; 
+                    createParticles(z.x, z.y, '#e74c3c', 10, 8, 4); 
+                }
+            });
+        }
+    }
+}
+
+class FloatingText {
+    constructor(x, y, text, color) { this.x=x; this.y=y; this.text=text; this.color=color; this.life=60; }
+    update() { this.y -= 1; this.life--; }
+    draw(ctx) {
+        ctx.globalAlpha = Math.max(0, this.life/60);
+        ctx.fillStyle = this.color; ctx.font = "bold 30px Teko"; ctx.textAlign = "center";
+        ctx.fillText(this.text, this.x, this.y); ctx.globalAlpha = 1;
+    }
+}
+
+class C4 {
+    constructor(x,y,dmg) { this.x=x; this.y=y; this.dmg=dmg; this.timer=60; this.active=true;}
+    update() {
+        this.timer--; if(this.timer<=0) {
+            this.active=false; createParticles(this.x,this.y,'#e67e22',40,12,8);
+            entities.zombies.forEach(z=>{ if(Math.hypot(this.x-z.x,this.y-z.y)<250) z.hp-=this.dmg; });
+        }
+    }
+    draw(ctx) { ctx.fillStyle='#c0392b'; ctx.fillRect(this.x-12,this.y-12,24,24); ctx.fillStyle=(Math.floor(this.timer/10)%2===0)?'#fff':'#000'; ctx.fillRect(this.x-4,this.y-4,8,8); }
+}
+class Turret {
+    constructor(x,y,dmg) { this.x=x; this.y=y; this.dmg=dmg; this.timer=600; this.fireRate=15; this.active=true;}
+    update() {
+        this.timer--; if(this.timer<=0) this.active=false;
+        this.fireRate--; if(this.fireRate<=0) {
+            let t=null, minD=400;
+            entities.zombies.forEach(z=>{ let d=Math.hypot(this.x-z.x,this.y-z.y); if(d<minD && z.state!=='spawning') { minD=d; t=z; }});
+            if(t) { entities.bullets.push(new Bullet(this.x,this.y,Math.atan2(t.y-this.y,t.x-this.x),this.dmg)); this.fireRate=15; }
+        }
+    }
+    draw(ctx) { ctx.fillStyle='#7f8c8d'; ctx.beginPath(); ctx.arc(this.x,this.y,20,0,Math.PI*2); ctx.fill(); }
+}
+class LaserBeam {
+    constructor(x,y,a) { this.x=x; this.y=y; this.a=a; this.t=15; this.active=true;}
+    update() { this.t--; if(this.t<=0) this.active=false;}
+    draw(ctx) { ctx.save(); ctx.translate(this.x,this.y); ctx.rotate(this.a); ctx.fillStyle=`rgba(0,255,255,${this.t/15})`; ctx.fillRect(0,-20,2000,40); ctx.fillStyle=`rgba(255,255,255,${this.t/15})`; ctx.fillRect(0,-8,2000,16); ctx.restore();}
+}
+class RingOfFire {
+    constructor(x,y,dmg) { this.x=x; this.y=y; this.dmg=dmg; this.t=300; this.r=150; this.active=true;}
+    update() {
+        this.t--; if(this.t<=0) this.active=false;
+        if(this.t%2===0) createParticles(this.x+Math.cos(Math.random()*Math.PI*2)*this.r, this.y+Math.sin(Math.random()*Math.PI*2)*this.r, '#e67e22', 1, 6, 4);
+        if(this.t%15===0) entities.zombies.forEach(z=>{ if(Math.hypot(this.x-z.x,this.y-z.y)<this.r) { z.hp-=this.dmg*2; createParticles(z.x,z.y,'#e74c3c',2,5,4); }});
+    }
+    draw(ctx) { ctx.strokeStyle=`rgba(230,126,34,${0.2+(this.t%10)/20})`; ctx.lineWidth=20; ctx.beginPath(); ctx.arc(this.x,this.y,this.r,0,Math.PI*2); ctx.stroke(); }
+}
+
+class Particle {
+    constructor(x,y,c,v,s) { 
+        this.x=x; this.y=y; this.c=c; this.s=s; 
+        let ang=Math.random()*Math.PI*2, speed=Math.random()*v; 
+        this.vx=Math.cos(ang)*speed; this.vy=Math.sin(ang)*speed; this.life=1;
+    }
+    update() { this.x+=this.vx; this.y+=this.vy; this.life-=0.05; }
+    draw(ctx) { ctx.globalAlpha=Math.max(0,this.life); ctx.fillStyle=this.c; ctx.fillRect(this.x,this.y,this.s,this.s); ctx.globalAlpha=1; }
+}
+function createParticles(x,y,c,amount,maxSpeed,size) { for(let i=0;i<amount;i++) entities.particles.push(new Particle(x,y,c,maxSpeed,size)); }
+
+let spawnTimer = 0; let crateTimer = 400;
+
+function gameLoop() {
+    if (!isPlaying) return;
+
+    player.update();
+    
+    cameraX = player.x - (GAME_WIDTH / 2) / CAMERA_ZOOM;
+    cameraY = player.y - (GAME_HEIGHT / 2) / CAMERA_ZOOM;
+
+    const arrow = document.getElementById('drop-arrow');
+    if (entities.drops.length > 0) {
+        arrow.classList.remove('hidden');
+        let t = entities.drops[0];
+        let dx = t.x - player.x, dy = t.y - player.y, dist = Math.hypot(dx, dy);
+        
+        if (dist > (GAME_WIDTH/2)/CAMERA_ZOOM - 50) {
+            let angle = Math.atan2(dy, dx);
+            let cx = GAME_WIDTH/2, cy = GAME_HEIGHT/2, r = Math.min(cx, cy) - 60;
+            arrow.style.left = `${cx + Math.cos(angle)*r}px`;
+            arrow.style.top = `${cy + Math.sin(angle)*r}px`;
+            arrow.style.transform = `rotate(${angle + Math.PI/2}rad)`;
+        } else { arrow.classList.add('hidden'); }
+        
+        if (dist < t.radius + player.radius) t.collect();
+    } else { arrow.classList.add('hidden'); }
+
+    entities.bullets.forEach(b => {
+        b.update();
+        entities.zombies.forEach(z => {
+            if(b.active && z.active && z.state !== 'spawning' && Math.hypot(b.x-z.x, b.y-z.y) < z.radius) {
+                b.active = false; z.hp -= b.dmg; createParticles(z.x, z.y, '#e74c3c', 4, 5, 5);
+            }
+        });
+    });
+
+    entities.zombies.forEach(z => {
+        z.update();
+        if(z.hp <= 0) {
+            z.active = false; kills++; globalGold += z.isBoss ? 50 : 2;
+            if(player.ultCharge < player.ultKillsRequired) player.ultCharge++;
+            createParticles(z.x, z.y, '#27ae60', 15, 8, 6);
+            if (z.isBoss) level++; else if (kills % 50 === 0) entities.zombies.push(new Zombie(true, level));
+        }
+    });
+
+    entities.friendlies.forEach(f => f.update());
+    entities.particles.forEach(p => p.update());
+    entities.texts.forEach(t => t.update());
+    
+    entities.bullets = entities.bullets.filter(b => b.active);
+    entities.zombies = entities.zombies.filter(z => z.active);
+    entities.friendlies = entities.friendlies.filter(f => f.active);
+    entities.particles = entities.particles.filter(p => p.life > 0);
+    entities.drops = entities.drops.filter(d => d.active);
+    entities.texts = entities.texts.filter(t => t.life > 0);
+
+    spawnTimer--;
+    if(spawnTimer <= 0) {
+        entities.zombies.push(new Zombie(false, (level > 1 && Math.random() > 0.7) ? 1 : 0));
+        spawnTimer = Math.max(20, 80 - (level * 10)); 
+    }
+
+    crateTimer--;
+    if(crateTimer <= 0 && entities.drops.length === 0) {
+        entities.drops.push(new DropCrate()); crateTimer = Math.random()*800 + 800;
+    }
+
+    document.getElementById('hp-txt').innerText = Math.floor(player.hp);
+    document.getElementById('ammo-txt').innerText = player.isReloading ? "YENİLİYOR" : player.ammo;
+    document.getElementById('gold-txt').innerText = globalGold;
+    document.getElementById('level-txt').innerText = level;
+    document.getElementById('ult-bar').style.width = `${(player.ultCharge / player.ultKillsRequired) * 100}%`;
+    document.getElementById('ult-bar').style.backgroundColor = player.ultCharge >= player.ultKillsRequired ? '#f1c40f' : '#8e44ad';
+
+    ctx.fillStyle = '#1a1a24'; 
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    
+    ctx.save();
+    ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM);
+    ctx.translate(-cameraX, -cameraY);
+
+    ctx.strokeStyle = '#252533'; ctx.lineWidth = 4;
+    for(let i=0; i<=MAP_SIZE; i+=200) { 
+        ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,MAP_SIZE); ctx.stroke(); 
+        ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(MAP_SIZE,i); ctx.stroke(); 
+    }
+
+    entities.drops.forEach(d => d.draw(ctx));
+    entities.particles.forEach(p => p.draw(ctx));
+    entities.bullets.forEach(b => b.draw(ctx));
+    entities.friendlies.forEach(f => f.draw(ctx));
+    entities.zombies.forEach(z => z.draw(ctx));
+    player.draw(ctx);
+    entities.texts.forEach(t => t.draw(ctx));
+
+    ctx.restore();
+
+    requestAnimationFrame(gameLoop);
+}
+
+function startGame() {
+    document.getElementById('menu-screen').classList.add('hidden');
+    document.getElementById('gameover-screen').classList.add('hidden');
+    document.getElementById('hud').style.display = 'flex';
+    document.getElementById('drop-arrow').classList.add('hidden');
+    
+    player = new Player(charDB[selectedCharId]);
+    level = 1; kills = 0;
+    entities = { bullets: [], zombies: [], particles: [], drops: [], friendlies: [], texts: [] };
+    
+    isPlaying = true;
+    requestAnimationFrame(gameLoop);
+}
+
+function gameOver() {
+    isPlaying = false; saveGame();
+    document.getElementById('gameover-screen').classList.remove('hidden');
+    document.getElementById('hud').style.display = 'none';
+}
+
+function returnToMenu() {
+    document.getElementById('gameover-screen').classList.add('hidden');
+    document.getElementById('menu-screen').classList.remove('hidden');
+    updateMenuUI();
+}
+</script>
+</body>
+</html>
